@@ -250,6 +250,8 @@
         <input type="text" id="rep-proveedor" placeholder="Ej: YPF, Shell...">
         <label>Fecha</label>
         <input type="date" id="rep-fecha">
+        <label>Hora de reposicion <span style="font-size:11px;color:#375623;font-weight:400">(se carga automatica, podés modificarla)</span></label>
+        <input type="time" id="rep-hora">
         <button class="btn-primary" onclick="guardarReposicion()">Registrar reposición</button>
       </div>
       <div class="card">
@@ -432,7 +434,12 @@ function showScreen(name, el){
   if(name === 'panel') loadPanel();
   if(name === 'historial') { loadHistorial(); loadMesesHistorial(); }
   if(name === 'consumo') loadConsumo();
-  if(name === 'tanques') loadTanques();
+  if(name === 'tanques'){
+    loadTanques();
+    // Auto hora actual
+    const ahora=new Date();
+    document.getElementById('rep-hora').value=ahora.getHours().toString().padStart(2,'0')+':'+ahora.getMinutes().toString().padStart(2,'0');
+  }
   if(name === 'config') loadConfig();
 }
 
@@ -886,7 +893,7 @@ async function loadTanques(){
   div.innerHTML=repos.length?repos.slice(0,10).map(r=>`
     <div class="row-item">
       <div><span style="font-weight:600">Remito ${r.remito}</span><br>
-        <span style="font-size:12px;color:#888">${r.fecha}${r.proveedor?' | '+r.proveedor:''}</span></div>
+        <span style="font-size:12px;color:#888">${r.fecha}${r.hora?' '+r.hora+' hs':''}${r.proveedor?' | '+r.proveedor:''}</span></div>
       <div style="text-align:right">
         <span style="font-weight:600">${Math.round(r.litros).toLocaleString('es-AR')} lts</span><br>
         <span class="badge ${r.tipo==='premium'?'badge-green':'badge-blue'}">${r.tipo==='premium'?'Premium':'Común'}</span>
@@ -899,15 +906,17 @@ async function guardarReposicion(){
   const remito=document.getElementById('rep-remito').value.trim();
   const proveedor=document.getElementById('rep-proveedor').value.trim();
   const fecha=document.getElementById('rep-fecha').value;
+  const hora=document.getElementById('rep-hora').value||new Date().getHours().toString().padStart(2,'0')+':'+new Date().getMinutes().toString().padStart(2,'0');
   if(!litros||litros<=0){ alert('Ingresá los litros.'); return; }
   if(!remito){ alert('Ingresá el nro de remito.'); return; }
   showLoading(true);
-  const { error }=await sb.from('reposiciones').insert([{tipo:repTipo,litros,remito,proveedor,fecha}]);
+  const { error }=await sb.from('reposiciones').insert([{tipo:repTipo,litros,remito,proveedor,fecha,hora}]);
   showLoading(false);
   if(error){ alert('Error: '+error.message); return; }
   document.getElementById('rep-litros').value='';
   document.getElementById('rep-remito').value='';
   document.getElementById('rep-proveedor').value='';
+  document.getElementById('rep-hora').value='';
   alert('Reposicion registrada.');
   loadTanques();
   checkStockAlertas();
