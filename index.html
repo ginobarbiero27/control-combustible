@@ -536,7 +536,7 @@ async function loadHistorial(){
   const mes    = document.getElementById('hist-mes').value;
 
   // Traer cargas
-  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('surtidor_inicio',{ascending:true}).limit(200);
+  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('surtidor_inicio',{ascending:true,nullsFirst:false}).limit(200);
   if(unidad) query = query.eq('unidad', unidad);
   if(tipo)   query = query.eq('tipo', tipo);
   if(mes)    query = query.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
@@ -572,15 +572,10 @@ async function loadHistorial(){
       .reduce((s,r)=>s+(r.litros||0), 0);
 
     const totalCarg = (todasCargas||[])
-      .filter(c => c.tipo===tipoGo)
       .filter(c => {
+        // El surtidor es correlativo y unico - ordena todo por surtidor_inicio
         if(c.fecha < fechaRef) return true;
-        if(c.fecha === fechaRef){
-          const hC = c.hora||'00:00';
-          const hR = horaRef||'00:00';
-          if(hC < hR) return true;
-          if(hC === hR && (c.surtidor_inicio||0) < (surtRef||0)) return true;
-        }
+        if(c.fecha === fechaRef && (c.surtidor_inicio||0) < (surtRef||0)) return true;
         return false;
       })
       .reduce((s,c)=>s+(c.litros||0), 0);
