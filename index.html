@@ -542,10 +542,10 @@ async function loadHistorial(){
   if(mes)    query = query.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
   const { data } = await query;
 
-  // Traer reposiciones para calcular stock corrido
-  let qRep = sb.from('reposiciones').select('*').order('fecha',{ascending:false});
-  if(mes) qRep = qRep.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
-  const { data: repos } = await qRep;
+  // Traer TODAS las reposiciones para calcular stock corrido correctamente
+  const { data: repos } = await sb.from('reposiciones').select('*').order('fecha',{ascending:true});
+  // Traer TODAS las cargas historicas para el calculo de stock
+  const { data: todasCargas } = await sb.from('cargas').select('id,fecha,hora,tipo,litros,surtidor_inicio').order('fecha',{ascending:true});
 
   const div = document.getElementById('historial-lista');
   if(!data){ div.innerHTML='<p style="font-size:13px;color:#888;text-align:center;padding:1rem">Error al cargar</p>'; return; }
@@ -571,7 +571,7 @@ async function loadHistorial(){
       })
       .reduce((s,r)=>s+(r.litros||0), 0);
 
-    const totalCarg = (data||[])
+    const totalCarg = (todasCargas||[])
       .filter(c => c.tipo===tipoGo)
       .filter(c => {
         if(c.fecha < fechaRef) return true;
@@ -596,7 +596,9 @@ async function loadHistorial(){
     '<span style="color:#1F4E79;font-weight:600">'+Math.round(totalLts).toLocaleString('es-AR')+' lts total</span>'+
     '</div>' +
     filtrado.map(c=>{
-      const stockDespues = calcStock(c.tipo, c.fecha, c.hora, c.surtidor_inicio) - Math.round(c.litros);
+      // Stock despues = total reposiciones hasta ese momento - total cargas hasta ese momento (incluyendo esta)
+      const stockAntes = calcStock(c.tipo, c.fecha, c.hora, c.surtidor_inicio);
+      const stockDespues = stockAntes - Math.round(c.litros);
       const stockColor = stockDespues < 500 ? '#C00000' : stockDespues < 1500 ? '#C55A11' : '#375623';
       return `
     <div style="background:white;border-radius:10px;padding:12px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.06)">
