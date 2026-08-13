@@ -324,6 +324,32 @@
   </div>
 </div>
 
+<!-- MODAL EDITAR REPOSICION -->
+<div id="modal-rep" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:200;align-items:center;justify-content:center;padding:20px">
+  <div style="background:white;border-radius:16px;padding:20px;width:100%;max-width:420px">
+    <div style="font-weight:700;font-size:16px;margin-bottom:14px;color:#1F4E79">Editar reposicion</div>
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Tipo</label>
+    <select id="modal-rep-tipo" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px">
+      <option value="comun">Gas oil comun</option>
+      <option value="premium">Gas oil premium</option>
+    </select>
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Litros</label>
+    <input type="number" id="modal-rep-litros" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px" inputmode="numeric">
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Fecha</label>
+    <input type="date" id="modal-rep-fecha" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px">
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Hora</label>
+    <input type="time" id="modal-rep-hora" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px">
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Remito</label>
+    <input type="text" id="modal-rep-remito" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px">
+    <label style="font-size:13px;color:#555;display:block;margin-bottom:4px;font-weight:500">Proveedor</label>
+    <input type="text" id="modal-rep-proveedor" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:16px">
+    <div style="display:flex;gap:8px">
+      <button onclick="cerrarModalRep()" style="flex:1;padding:10px;background:white;color:#1F4E79;border:1.5px solid #1F4E79;border-radius:10px;font-size:14px;cursor:pointer;font-family:inherit">Cancelar</button>
+      <button onclick="guardarEdicionRep()" style="flex:1;padding:10px;background:#1F4E79;color:white;border:none;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <div class="loading-overlay" id="loading"><div class="spinner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -342,6 +368,53 @@ document.getElementById('rep-fecha').value = hoy;
 document.getElementById('header-fecha').textContent = new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
 
 function showLoading(v){ document.getElementById('loading').style.display = v ? 'flex' : 'none'; }
+
+let repEditando = null;
+
+function editarReposicion(r){
+  repEditando = r;
+  document.getElementById('modal-rep-tipo').value = r.tipo||'comun';
+  document.getElementById('modal-rep-litros').value = r.litros||'';
+  document.getElementById('modal-rep-fecha').value = r.fecha||'';
+  document.getElementById('modal-rep-hora').value = r.hora||'';
+  document.getElementById('modal-rep-remito').value = r.remito||'';
+  document.getElementById('modal-rep-proveedor').value = r.proveedor||'';
+  document.getElementById('modal-rep').style.display='flex';
+}
+
+function cerrarModalRep(){
+  document.getElementById('modal-rep').style.display='none';
+  repEditando=null;
+}
+
+async function guardarEdicionRep(){
+  if(!repEditando) return;
+  const litros=parseFloat(document.getElementById('modal-rep-litros').value)||0;
+  if(!litros){alert('Ingresá los litros');return;}
+  showLoading(true);
+  const {error}=await sb.from('reposiciones').update({
+    tipo: document.getElementById('modal-rep-tipo').value,
+    litros: litros,
+    fecha: document.getElementById('modal-rep-fecha').value,
+    hora: document.getElementById('modal-rep-hora').value,
+    remito: document.getElementById('modal-rep-remito').value.trim(),
+    proveedor: document.getElementById('modal-rep-proveedor').value.trim(),
+  }).eq('id', repEditando.id);
+  showLoading(false);
+  if(error){alert('Error: '+error.message);return;}
+  cerrarModalRep();
+  loadTanques();
+  alert('Reposicion actualizada!');
+}
+
+async function eliminarReposicion(id){
+  if(!confirm('Seguro que queres eliminar esta reposicion?')) return;
+  showLoading(true);
+  const {error}=await sb.from('reposiciones').delete().eq('id',id);
+  showLoading(false);
+  if(error){alert('Error: '+error.message);return;}
+  loadTanques();
+}
 
 let cargaEditando = null;
 
@@ -462,12 +535,18 @@ async function loadHistorial(){
   const tipo   = document.getElementById('hist-tipo').value;
   const mes    = document.getElementById('hist-mes').value;
 
-  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('created_at',{ascending:false}).limit(200);
+  // Traer cargas
+  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('surtidor_inicio',{ascending:true}).limit(200);
   if(unidad) query = query.eq('unidad', unidad);
   if(tipo)   query = query.eq('tipo', tipo);
   if(mes)    query = query.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
-
   const { data } = await query;
+
+  // Traer reposiciones para calcular stock corrido
+  let qRep = sb.from('reposiciones').select('*').order('fecha',{ascending:false});
+  if(mes) qRep = qRep.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
+  const { data: repos } = await qRep;
+
   const div = document.getElementById('historial-lista');
   if(!data){ div.innerHTML='<p style="font-size:13px;color:#888;text-align:center;padding:1rem">Error al cargar</p>'; return; }
 
@@ -478,10 +557,37 @@ async function loadHistorial(){
       c.usuario?.toLowerCase().includes(buscar)
     );
   }
-
   if(!filtrado.length){ div.innerHTML='<p style="font-size:13px;color:#888;text-align:center;padding:1rem">Sin resultados</p>'; return; }
 
-  // Totales
+  // Combinar cargas y reposiciones en timeline por tipo
+  // Para cada carga mostrar stock = suma reposiciones hasta esa fecha/hora - suma cargas hasta esa fecha/hora
+  function calcStock(tipoGo, fechaRef, horaRef, surtRef){
+    const totalRep = (repos||[])
+      .filter(r => r.tipo===tipoGo)
+      .filter(r => {
+        if(r.fecha < fechaRef) return true;
+        if(r.fecha === fechaRef && (r.hora||'99:99') <= (horaRef||'99:99')) return true;
+        return false;
+      })
+      .reduce((s,r)=>s+(r.litros||0), 0);
+
+    const totalCarg = (data||[])
+      .filter(c => c.tipo===tipoGo)
+      .filter(c => {
+        if(c.fecha < fechaRef) return true;
+        if(c.fecha === fechaRef){
+          const hC = c.hora||'00:00';
+          const hR = horaRef||'00:00';
+          if(hC < hR) return true;
+          if(hC === hR && (c.surtidor_inicio||0) < (surtRef||0)) return true;
+        }
+        return false;
+      })
+      .reduce((s,c)=>s+(c.litros||0), 0);
+
+    return Math.round(totalRep - totalCarg);
+  }
+
   const totalLts = filtrado.reduce((s,c)=>s+c.litros,0);
 
   div.innerHTML =
@@ -489,7 +595,10 @@ async function loadHistorial(){
     '<span style="color:#1F4E79;font-weight:600">'+filtrado.length+' cargas</span>'+
     '<span style="color:#1F4E79;font-weight:600">'+Math.round(totalLts).toLocaleString('es-AR')+' lts total</span>'+
     '</div>' +
-    filtrado.map(c=>`
+    filtrado.map(c=>{
+      const stockDespues = calcStock(c.tipo, c.fecha, c.hora, c.surtidor_inicio) - Math.round(c.litros);
+      const stockColor = stockDespues < 500 ? '#C00000' : stockDespues < 1500 ? '#C55A11' : '#375623';
+      return `
     <div style="background:white;border-radius:10px;padding:12px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.06)">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
         <div>
@@ -502,10 +611,14 @@ async function loadHistorial(){
           <span class="badge ${c.tipo==='premium'?'badge-green':'badge-blue'}">${c.tipo==='premium'?'Premium':'Común'}</span>
         </div>
       </div>
-      <div style="background:#f8f9fa;border-radius:8px;padding:6px 10px;font-size:12px;color:#555;display:flex;justify-content:space-between">
+      <div style="background:#f8f9fa;border-radius:8px;padding:6px 10px;font-size:12px;color:#555;display:flex;justify-content:space-between;margin-bottom:6px">
         <span>Surtidor inicio: <strong>${c.surtidor_inicio?.toLocaleString('es-AR')||'—'}</strong></span>
         <span>Final: <strong>${c.surtidor_fin?.toLocaleString('es-AR')||'—'}</strong></span>
         <span>Dif: <strong>${c.surtidor_fin&&c.surtidor_inicio?Math.round(c.surtidor_fin-c.surtidor_inicio).toLocaleString('es-AR'):Math.round(c.litros).toLocaleString('es-AR')} lts</strong></span>
+      </div>
+      <div style="background:#f0f7f0;border-radius:8px;padding:6px 10px;font-size:12px;display:flex;justify-content:space-between;align-items:center">
+        <span style="color:#555">Stock ${c.tipo==='premium'?'Premium':'Común'} despues de esta carga:</span>
+        <span style="font-weight:700;color:${stockColor};font-size:13px">${stockDespues.toLocaleString('es-AR')} lts</span>
       </div>
       <div style="display:flex;gap:6px;margin-top:8px">
         <button onclick="editarCarga(${JSON.stringify(c).replace(/"/g,'&quot;')})"
@@ -517,7 +630,8 @@ async function loadHistorial(){
           Borrar
         </button>
       </div>
-    </div>`).join('');
+    </div>`;
+    }).join('');
 }
 
 // ── TIPO SELECTORS ──
@@ -891,13 +1005,26 @@ async function loadTanques(){
   document.getElementById('umbral-premium-txt').textContent=umbP>0?umbP.toLocaleString('es-AR'):'no configurado';
   const div=document.getElementById('t-repos');
   div.innerHTML=repos.length?repos.slice(0,10).map(r=>`
-    <div class="row-item">
-      <div><span style="font-weight:600">Remito ${r.remito}</span><br>
-        <span style="font-size:12px;color:#888">${r.fecha}${r.hora?' '+r.hora+' hs':''}${r.proveedor?' | '+r.proveedor:''}</span></div>
-      <div style="text-align:right">
-        <span style="font-weight:600">${Math.round(r.litros).toLocaleString('es-AR')} lts</span><br>
-        <span class="badge ${r.tipo==='premium'?'badge-green':'badge-blue'}">${r.tipo==='premium'?'Premium':'Común'}</span>
-      </div></div>`).join('')
+    <div class="row-item" style="flex-direction:column;align-items:stretch">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div><span style="font-weight:600">Remito ${r.remito}</span><br>
+          <span style="font-size:12px;color:#888">${r.fecha}${r.hora?' '+r.hora+' hs':''}${r.proveedor?' | '+r.proveedor:''}</span></div>
+        <div style="text-align:right">
+          <span style="font-weight:600">${Math.round(r.litros).toLocaleString('es-AR')} lts</span><br>
+          <span class="badge ${r.tipo==='premium'?'badge-green':'badge-blue'}">${r.tipo==='premium'?'Premium':'Común'}</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button onclick="editarReposicion(${JSON.stringify(r).replace(/"/g,'&quot;')})"
+          style="padding:3px 10px;border:1px solid #2E75B6;border-radius:6px;background:#EBF2FA;color:#1F4E79;font-size:11px;cursor:pointer;font-family:inherit">
+          Editar
+        </button>
+        <button onclick="eliminarReposicion('${r.id}')"
+          style="padding:3px 10px;border:1px solid #C00000;border-radius:6px;background:#FCEBEB;color:#C00000;font-size:11px;cursor:pointer;font-family:inherit">
+          Borrar
+        </button>
+      </div>
+    </div>`).join('')
     :'<p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones</p>';
 }
 
