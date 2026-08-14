@@ -536,7 +536,7 @@ async function loadHistorial(){
   const mes    = document.getElementById('hist-mes').value;
 
   // Traer cargas
-  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('surtidor_inicio',{ascending:true,nullsFirst:false}).limit(200);
+  let query = sb.from('cargas').select('*').order('fecha',{ascending:false}).order('hora',{ascending:false,nullsFirst:false}).order('surtidor_inicio',{ascending:false,nullsFirst:false}).limit(200);
   if(unidad) query = query.eq('unidad', unidad);
   if(tipo)   query = query.eq('tipo', tipo);
   if(mes)    query = query.gte('fecha', mes+'-01').lte('fecha', mes+'-31');
