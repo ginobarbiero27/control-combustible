@@ -255,7 +255,22 @@
         <button class="btn-primary" onclick="guardarReposicion()">Registrar reposición</button>
       </div>
       <div class="card">
-        <p class="section-title">Historial reposiciones</p>
+        <p class="section-title">Ajuste de stock</p>
+        <p style="font-size:12px;color:#888;margin-bottom:10px">Si el stock de la app no coincide con el real (por un error de carga), poné los litros que hay realmente en el tanque. La app registra la diferencia (para arriba o para abajo) como un ajuste.</p>
+        <label>Tipo</label>
+        <select id="aj-tipo" onchange="previewAjuste()" style="width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin-bottom:8px">
+          <option value="comun">Gas oil común</option>
+          <option value="premium">Gas oil premium</option>
+        </select>
+        <label>Stock real en el tanque (lts)</label>
+        <input type="number" id="aj-real" placeholder="Ej: 3500" inputmode="numeric" oninput="previewAjuste()">
+        <label>Motivo</label>
+        <input type="text" id="aj-motivo" placeholder="Ej: error en carga de litros">
+        <div id="aj-preview" style="font-size:13px;margin:8px 0;color:#555"></div>
+        <button class="btn-primary" onclick="guardarAjuste()" style="background:#C55A11">Registrar ajuste</button>
+      </div>
+      <div class="card">
+        <p class="section-title">Historial reposiciones y ajustes</p>
         <div id="t-repos"><p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones aún</p></div>
       </div>
     </div>
@@ -997,6 +1012,8 @@ async function loadTanques(){
   const repPrem=repos.filter(r=>r.tipo==='premium').reduce((s,r)=>s+r.litros,0);
   const stComun=Math.round(repComun-despComun);
   const stPrem=Math.round(repPrem-despPrem);
+  stockActual={comun:stComun, premium:stPrem};
+  previewAjuste();
   const umbC=parseInt(localStorage.getItem('umbral_comun')||'0');
   const umbP=parseInt(localStorage.getItem('umbral_premium')||'0');
   document.getElementById('t-stock-comun').textContent=repComun>0?stComun.toLocaleString('es-AR')+' lts':'Sin datos';
@@ -1009,10 +1026,10 @@ async function loadTanques(){
   div.innerHTML=repos.length?repos.slice(0,10).map(r=>`
     <div class="row-item" style="flex-direction:column;align-items:stretch">
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
-        <div><span style="font-weight:600">Remito ${r.remito}</span><br>
+        <div><span style="font-weight:600;${r.remito==='AJUSTE'?'color:#C55A11':''}">${r.remito==='AJUSTE'?'⚙️ Ajuste de stock':'Remito '+r.remito}</span><br>
           <span style="font-size:12px;color:#888">${r.fecha}${r.hora?' '+r.hora+' hs':''}${r.proveedor?' | '+r.proveedor:''}</span></div>
         <div style="text-align:right">
-          <span style="font-weight:600">${Math.round(r.litros).toLocaleString('es-AR')} lts</span><br>
+          <span style="font-weight:600;${r.litros<0?'color:#C00000':''}">${r.remito==='AJUSTE'&&r.litros>0?'+':''}${Math.round(r.litros).toLocaleString('es-AR')} lts</span><br>
           <span class="badge ${r.tipo==='premium'?'badge-green':'badge-blue'}">${r.tipo==='premium'?'Premium':'Común'}</span>
         </div>
       </div>
@@ -1028,6 +1045,42 @@ async function loadTanques(){
       </div>
     </div>`).join('')
     :'<p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones</p>';
+}
+
+// ── AJUSTE DE STOCK ──
+let stockActual={comun:0, premium:0};
+
+function previewAjuste(){
+  const el=document.getElementById('aj-preview'); if(!el) return;
+  const tipo=document.getElementById('aj-tipo').value;
+  const val=document.getElementById('aj-real').value;
+  const actual=stockActual[tipo]||0;
+  if(val===''){ el.innerHTML='Stock en la app: <strong>'+actual.toLocaleString('es-AR')+' lts</strong>'; return; }
+  const dif=Math.round(parseFloat(val)-actual);
+  el.innerHTML='Stock en la app: <strong>'+actual.toLocaleString('es-AR')+' lts</strong> → Ajuste: <strong style="color:'+(dif<0?'#C00000':'#375623')+'">'+(dif>0?'+':'')+dif.toLocaleString('es-AR')+' lts</strong>';
+}
+
+async function guardarAjuste(){
+  const tipo=document.getElementById('aj-tipo').value;
+  const val=document.getElementById('aj-real').value;
+  if(val===''||isNaN(parseFloat(val))||parseFloat(val)<0){ alert('Ingresá el stock real del tanque.'); return; }
+  await loadTanques(); // recalcular con datos frescos
+  const dif=Math.round(parseFloat(val)-(stockActual[tipo]||0));
+  if(dif===0){ alert('El stock ya coincide, no hace falta ajuste.'); return; }
+  const motivo=document.getElementById('aj-motivo').value.trim();
+  if(!confirm('Registrar ajuste de '+(dif>0?'+':'')+dif.toLocaleString('es-AR')+' lts en Gas oil '+(tipo==='premium'?'premium':'común')+'?')) return;
+  const now=new Date();
+  const fecha=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+  const hora=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  showLoading(true);
+  const { error }=await sb.from('reposiciones').insert([{tipo,litros:dif,remito:'AJUSTE',proveedor:motivo||'Ajuste de stock',fecha,hora}]);
+  showLoading(false);
+  if(error){ alert('Error: '+error.message); return; }
+  document.getElementById('aj-real').value='';
+  document.getElementById('aj-motivo').value='';
+  alert('Ajuste registrado.');
+  loadTanques();
+  checkStockAlertas();
 }
 
 async function guardarReposicion(){
