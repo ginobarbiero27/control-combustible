@@ -1002,6 +1002,7 @@ async function loadConsumo(){
 }
 
 // ── TANQUES ──
+let verTodasRepos = false;
 async function loadTanques(){
   const { data: cargas }=await sb.from('cargas').select('tipo,litros');
   const { data: repos }=await sb.from('reposiciones').select('*').order('fecha',{ascending:false});
@@ -1023,7 +1024,12 @@ async function loadTanques(){
   document.getElementById('umbral-comun-txt').textContent=umbC>0?umbC.toLocaleString('es-AR'):'no configurado';
   document.getElementById('umbral-premium-txt').textContent=umbP>0?umbP.toLocaleString('es-AR'):'no configurado';
   const div=document.getElementById('t-repos');
-  div.innerHTML=repos.length?repos.slice(0,10).map(r=>`
+  repos.sort((a,b)=> (b.fecha||'').localeCompare(a.fecha||'') || (b.hora||'').localeCompare(a.hora||''));
+  const lista = verTodasRepos ? repos : repos.slice(0,10);
+  const botonVer = repos.length>10
+    ? '<button onclick="verTodasRepos=!verTodasRepos;loadTanques()" style="width:100%;margin-top:8px;padding:8px;border:1px solid #1F4E79;border-radius:8px;background:white;color:#1F4E79;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">'+(verTodasRepos?'Ver solo las últimas 10':'Ver todas ('+repos.length+')')+'</button>'
+    : '';
+  div.innerHTML=repos.length?lista.map(r=>`
     <div class="row-item" style="flex-direction:column;align-items:stretch">
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div><span style="font-weight:600;${r.remito==='AJUSTE'?'color:#C55A11':''}">${r.remito==='AJUSTE'?'⚙️ Ajuste de stock':'Remito '+r.remito}</span><br>
@@ -1043,7 +1049,7 @@ async function loadTanques(){
           Borrar
         </button>
       </div>
-    </div>`).join('')
+    </div>`).join('') + botonVer
     :'<p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones</p>';
 }
 
