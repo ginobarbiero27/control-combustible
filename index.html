@@ -271,6 +271,10 @@
       </div>
       <div class="card">
         <p class="section-title">Historial reposiciones y ajustes</p>
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+          <button onclick="exportarReposExcel()" style="flex:1;padding:8px;border:1px solid #375623;border-radius:8px;background:#EAF3DE;color:#375623;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">📥 Excel</button>
+          <button onclick="exportarReposPDF()" style="flex:1;padding:8px;border:1px solid #C00000;border-radius:8px;background:#FCEBEB;color:#C00000;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">📄 PDF</button>
+        </div>
         <div id="t-repos"><p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones aún</p></div>
       </div>
     </div>
@@ -369,6 +373,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <script>
 const SUPABASE_URL = 'https://fihtrrprqaerlonbkqzy.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZpaHRycnBycWFlcmxvbmJrcXp5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcwODY0NzgsImV4cCI6MjA5MjY2MjQ3OH0.BJEkQ71GYVLtYG3KsTUmK_-6TGGBpOIbBUY1t1JiaOI';
@@ -1051,6 +1057,75 @@ async function loadTanques(){
       </div>
     </div>`).join('') + botonVer
     :'<p style="font-size:13px;color:#888;text-align:center;padding:.75rem 0">Sin reposiciones</p>';
+}
+
+// ── EXPORTAR REPOSICIONES Y AJUSTES ──
+async function datosReposExport(){
+  showLoading(true);
+  const { data, error } = await sb.from('reposiciones').select('*');
+  showLoading(false);
+  if(error){ alert('Error: '+error.message); return null; }
+  if(!data||!data.length){ alert('No hay reposiciones registradas.'); return null; }
+  data.sort((a,b)=> (a.fecha||'').localeCompare(b.fecha||'') || (a.hora||'').localeCompare(b.hora||''));
+  const fmtFecha = f => f ? f.split('-').reverse().join('/') : '';
+  const filas = data.map(r=>[
+    fmtFecha(r.fecha), r.hora||'',
+    r.remito==='AJUSTE' ? 'AJUSTE' : 'REPOSICIÓN',
+    r.tipo==='premium' ? 'PREMIUM' : 'COMÚN',
+    r.remito==='AJUSTE' ? '' : (r.remito||''),
+    r.proveedor||'',
+    Math.round(r.litros||0)
+  ]);
+  const tot = t => Math.round(data.filter(r=>r.tipo===t).reduce((s,r)=>s+(r.litros||0),0));
+  return { filas, totComun: tot('comun'), totPrem: tot('premium') };
+}
+
+async function exportarReposExcel(){
+  const d = await datosReposExport(); if(!d) return;
+  const headers = ['FECHA','HORA','MOVIMIENTO','GAS OIL','REMITO','PROVEEDOR / MOTIVO','LITROS'];
+  const aoa = [
+    ['REPOSICIONES Y AJUSTES DE STOCK — BARBIERO S.R.L.'],
+    ['Generado: '+new Date().toLocaleString('es-AR')], [],
+    headers, ...d.filas, [],
+    ['','','','TOTAL COMÚN','','',d.totComun],
+    ['','','','TOTAL PREMIUM','','',d.totPrem]
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{wch:11},{wch:7},{wch:13},{wch:14},{wch:20},{wch:28},{wch:10}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Reposiciones');
+  XLSX.writeFile(wb, 'reposiciones_'+hoy+'.xlsx');
+}
+
+async function exportarReposPDF(){
+  const d = await datosReposExport(); if(!d) return;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
+  doc.setFontSize(14); doc.setTextColor(31,78,121);
+  doc.text('Reposiciones y ajustes de stock', 14, 16);
+  doc.setFontSize(9); doc.setTextColor(120);
+  doc.text('Barbiero S.R.L. — Generado: '+new Date().toLocaleString('es-AR'), 14, 22);
+  const n = v => v.toLocaleString('es-AR');
+  doc.autoTable({
+    startY: 27,
+    head: [['Fecha','Hora','Movimiento','Gas oil','Remito','Proveedor / Motivo','Litros']],
+    body: d.filas.map(f=>[...f.slice(0,6), n(f[6])]),
+    foot: [
+      [{content:'Total común', colSpan:6, styles:{halign:'right'}}, n(d.totComun)],
+      [{content:'Total premium', colSpan:6, styles:{halign:'right'}}, n(d.totPrem)]
+    ],
+    styles: { fontSize:8, cellPadding:1.8 },
+    headStyles: { fillColor:[31,78,121] },
+    footStyles: { fillColor:[235,242,250], textColor:[31,78,121], fontStyle:'bold' },
+    columnStyles: { 6:{ halign:'right' } },
+    didParseCell: h => {
+      if(h.section==='body'){
+        if(h.row.raw[2]==='AJUSTE') h.cell.styles.textColor=[197,90,17];
+        if(h.column.index===6 && d.filas[h.row.index][6]<0) h.cell.styles.textColor=[192,0,0];
+      }
+    }
+  });
+  doc.save('reposiciones_'+hoy+'.pdf');
 }
 
 // ── AJUSTE DE STOCK ──
