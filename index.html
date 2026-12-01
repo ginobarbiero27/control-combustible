@@ -63,6 +63,37 @@
     .spinner{width:20px;height:20px;border:2px solid #ddd;border-top:2px solid #1F4E79;border-radius:50%;animation:spin .7s linear infinite;margin:0 auto}
     @keyframes spin{to{transform:rotate(360deg)}}
     .loading-overlay{position:fixed;inset:0;background:rgba(255,255,255,.85);display:flex;align-items:center;justify-content:center;z-index:100;display:none}
+    /* ── VISTA PC (pantallas anchas) ── */
+    @media (min-width: 900px){
+      .app{max-width:1280px;padding:20px;display:grid;grid-template-columns:210px minmax(0,1fr);column-gap:20px;align-items:start}
+      .app > *{grid-column:2}
+      .app > .header{grid-column:1 / -1;padding:16px 22px;margin-bottom:16px}
+      .app > .tabs{grid-column:1;grid-row:2 / span 30;flex-direction:column;gap:4px;padding:8px;position:sticky;top:20px;margin-bottom:0}
+      .tab{flex:none;text-align:left;padding:11px 14px;font-size:14px}
+      .tab:not(.active):hover{background:#EBF2FA;color:#1F4E79}
+      .screen.active{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+      .screen .card{margin-bottom:0}
+      .metric-grid{grid-column:1 / -1;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:0}
+      .metric-value{font-size:26px}
+      #screen-carga.active{grid-template-columns:minmax(0,640px)}
+      #screen-panel.active{grid-auto-flow:dense}
+      #screen-panel > .card:nth-of-type(3){grid-column:1 / -1}
+      #screen-historial.active{grid-template-columns:minmax(0,1fr)}
+      #screen-historial > .card > input{margin-bottom:0!important}
+      #screen-historial > .card{display:flex;gap:8px;align-items:center}
+      #screen-historial > .card > *{flex:1;margin:0!important}
+      #historial-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+      #historial-lista > div{margin-bottom:0!important}
+      #historial-lista > div:first-child{grid-column:1 / -1}
+      #screen-consumo.active{grid-template-columns:minmax(0,1fr)}
+      #screen-tanques > .card:last-child{grid-column:1 / -1}
+      #screen-tanques > .card:nth-of-type(2){grid-column:2;grid-row:1 / span 2}
+      #screen-tanques > .card:nth-of-type(1),#screen-tanques > .card:nth-of-type(3){grid-column:1}
+      #t-repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));column-gap:24px}
+      #t-repos > button{grid-column:1 / -1}
+      .btn-primary{padding:11px;font-size:14px}
+      input,select{padding:9px 12px}
+    }
   </style>
 </head>
 <body>
@@ -1082,19 +1113,77 @@ async function datosReposExport(){
 
 async function exportarReposExcel(){
   const d = await datosReposExport(); if(!d) return;
-  const headers = ['FECHA','HORA','MOVIMIENTO','GAS OIL','REMITO','PROVEEDOR / MOTIVO','LITROS'];
-  const aoa = [
-    ['REPOSICIONES Y AJUSTES DE STOCK — BARBIERO S.R.L.'],
-    ['Generado: '+new Date().toLocaleString('es-AR')], [],
-    headers, ...d.filas, [],
+  showLoading(true);
+  const { data: repos } = await sb.from('reposiciones').select('*');
+  const { data: cargas, error } = await sb.from('cargas').select('*');
+  showLoading(false);
+  if(error){ alert('Error: '+error.message); return; }
+  const fmtFecha = f => f ? f.split('-').reverse().join('/') : '';
+  const GO = t => t==='premium' ? 'PREMIUM' : 'COMÚN';
+
+  // Timeline: reposiciones/ajustes y cargas juntas (a igual fecha/hora va primero la reposición)
+  const movs = [
+    ...(repos||[]).map(r=>({fecha:r.fecha||'', hora:r.hora||'99:99', orden:0, sub:0, r})),
+    ...(cargas||[]).map(c=>({fecha:c.fecha||'', hora:c.hora||'00:00', orden:1, sub:c.surtidor_inicio||0, c}))
+  ].sort((a,b)=> a.fecha.localeCompare(b.fecha) || a.hora.localeCompare(b.hora) || a.orden-b.orden || a.sub-b.sub);
+
+  const stock = {comun:0, premium:0};
+  const filasMov = movs.map(m=>{
+    if(m.r){
+      const r=m.r, lts=Math.round(r.litros||0);
+      stock[r.tipo]+=lts;
+      const ajuste = r.remito==='AJUSTE';
+      return [fmtFecha(r.fecha), r.hora||'', ajuste?'AJUSTE':'REPOSICIÓN', GO(r.tipo),
+        ajuste?'':(r.remito||''), r.proveedor||'',
+        lts>0?lts:'', lts<0?-lts:'', stock.comun, stock.premium];
+    }
+    const c=m.c, lts=Math.round(c.litros||0);
+    stock[c.tipo]-=lts;
+    return [fmtFecha(c.fecha), c.hora||'', 'CARGA', GO(c.tipo),
+      c.unidad||'', (c.usuario||'')+(c.km?' — '+Number(c.km).toLocaleString('es-AR')+' km':''),
+      '', lts, stock.comun, stock.premium];
+  });
+
+  const wb = XLSX.utils.book_new();
+  const titulo = ['Generado: '+new Date().toLocaleString('es-AR')];
+
+  // Hoja 1: movimientos con stock corrido
+  const ws1 = XLSX.utils.aoa_to_sheet([
+    ['MOVIMIENTOS DEL TANQUE — BARBIERO S.R.L.'], titulo, [],
+    ['FECHA','HORA','MOVIMIENTO','GAS OIL','REMITO / PATENTE','DETALLE','ENTRADA (LTS)','SALIDA (LTS)','STOCK COMÚN','STOCK PREMIUM'],
+    ...filasMov, [],
+    ['','','','','','STOCK FINAL','','',stock.comun,stock.premium]
+  ]);
+  ws1['!cols']=[{wch:11},{wch:7},{wch:13},{wch:10},{wch:18},{wch:28},{wch:14},{wch:13},{wch:13},{wch:14}];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Movimientos');
+
+  // Hoja 2: reposiciones y ajustes
+  const ws2 = XLSX.utils.aoa_to_sheet([
+    ['REPOSICIONES Y AJUSTES DE STOCK'], titulo, [],
+    ['FECHA','HORA','MOVIMIENTO','GAS OIL','REMITO','PROVEEDOR / MOTIVO','LITROS'],
+    ...d.filas, [],
     ['','','','TOTAL COMÚN','','',d.totComun],
     ['','','','TOTAL PREMIUM','','',d.totPrem]
-  ];
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{wch:11},{wch:7},{wch:13},{wch:14},{wch:20},{wch:28},{wch:10}];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Reposiciones');
-  XLSX.writeFile(wb, 'reposiciones_'+hoy+'.xlsx');
+  ]);
+  ws2['!cols']=[{wch:11},{wch:7},{wch:13},{wch:14},{wch:20},{wch:28},{wch:10}];
+  XLSX.utils.book_append_sheet(wb, ws2, 'Reposiciones');
+
+  // Hoja 3: cargas
+  const cargasOrd = (cargas||[]).slice().sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')||(a.hora||'').localeCompare(b.hora||'')||(a.surtidor_inicio||0)-(b.surtidor_inicio||0));
+  const totC = t => Math.round(cargasOrd.filter(c=>c.tipo===t).reduce((s,c)=>s+(c.litros||0),0));
+  const ws3 = XLSX.utils.aoa_to_sheet([
+    ['CARGAS DE COMBUSTIBLE'], titulo, [],
+    ['FECHA','HORA','PATENTE','KM UNIDAD','INICIO SURTIDOR','FINAL SURTIDOR','LITROS','GAS OIL','TIPO CARGA','USUARIO'],
+    ...cargasOrd.map(c=>[fmtFecha(c.fecha), c.hora||'', c.unidad||'', c.km, c.surtidor_inicio, c.surtidor_fin,
+      Math.round(c.litros||0), GO(c.tipo), c.carga_tipo==='lleno'?'TANQUE LLENO':'RECARGA PARCIAL', c.usuario||'']),
+    [],
+    ['','','','','','TOTAL COMÚN',totC('comun')],
+    ['','','','','','TOTAL PREMIUM',totC('premium')]
+  ]);
+  ws3['!cols']=[{wch:11},{wch:7},{wch:12},{wch:12},{wch:16},{wch:16},{wch:10},{wch:10},{wch:16},{wch:16}];
+  XLSX.utils.book_append_sheet(wb, ws3, 'Cargas');
+
+  XLSX.writeFile(wb, 'combustible_movimientos_'+hoy+'.xlsx');
 }
 
 async function exportarReposPDF(){
